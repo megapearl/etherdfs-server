@@ -28,42 +28,33 @@
  * DEALINGS IN THE SOFTWARE.
  */
 
-#include <arpa/inet.h> /* htons() */
-#include <endian.h>    /* le16toh(), le32toh() */
 #include <errno.h>
-#include <ifaddrs.h> /* getifaddrs() */
-#include <limits.h>  /* PATH_MAX and such */
-#include <net/if.h>
+#include <limits.h> /* PATH_MAX and such */
 #include <signal.h>
 #include <stdint.h> /* uint16_t, uint32_t */
 #include <stdio.h>
-#include <stdlib.h> /* realpath() */
+#include <stdlib.h> /* strtoul(), getenv() */
 #include <string.h> /* mempcy() */
-#include <sys/ioctl.h>
-#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
 #include <time.h>   /* time() */
-#include <unistd.h> /* close(), getopt(), optind */
+#include <unistd.h> /* getopt(), optind */
 
-#ifdef __linux__
-#include <linux/if_packet.h>
-#include <netinet/ether.h> /* ETH_ALEN on Linux */
-
-#else
-#include <net/ethernet.h> /* ETHER_ADDR_LEN on BSD/macOS */
-#include <net/if_dl.h>    /* sockaddr_dl on BSD/macOS */
-
-#ifndef ETH_ALEN
-#define ETH_ALEN ETHER_ADDR_LEN
-#endif
-#endif
-#include <pcap.h>
-
+#include "compat_stdio.h"  /* Win9x-safe snprintf (no-op elsewhere) */
 #include "debug.h"
+#include "endian_compat.h" /* htons()/le16toh()/htole16() without glibc headers */
 #include "fs.h"
+#include "fsplat.h" /* platform filesystem access (POSIX/Win9x/DOS) */
 #include "lock.h"
+#include "net.h" /* raw-Ethernet packet I/O (libpcap/WinPcap/packet-driver) */
+
+/* daemonize(), umask() and the POSIX job-control signals (SIGHUP/SIGQUIT) exist
+ * only on unix-likes. On Windows 9x and DOS the server always runs in the
+ * foreground, so those pieces are compiled out on those targets. */
+#if defined(_WIN32) || defined(__DJGPP__) || defined(MSDOS)
+#define ETHERSRV_FOREGROUND_ONLY 1
+#endif
 
 /* program version */
 #ifndef PVER
@@ -155,7 +146,9 @@ unsigned long long stat_bytes_written = 0;
 void sigcatcher(int sig) {
   switch (sig) {
   case SIGTERM:
-  case SIGQUIT:
+#ifndef ETHERSRV_FOREGROUND_ONLY
+  case SIGQUIT: /* not defined on Windows */
+#endif
   case SIGINT:
     terminationflag = 1;
     break;
@@ -452,7 +445,10 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
       diskspace = 2lu * 1024 * 1024 * 1024 - 1;
     if (freespace >= 2lu * 1024 * 1024 * 1024)
       freespace = 2lu * 1024 * 1024 * 1024 - 1;
-    DBG("TOTAL: %llu KiB ; FREE: %llu KiB\n", diskspace >> 10, freespace >> 10);
+    /* %lu (not %llu): msvcrt's printf on Win9x has no C99 long-long support;
+     * both values are clamped <2 GiB above, so they fit an unsigned long. */
+    DBG("TOTAL: %lu KiB ; FREE: %lu KiB\n", (unsigned long)(diskspace >> 10),
+        (unsigned long)(freespace >> 10));
     *ax = 1; /* AX: media id (8 bits) | sectors per cluster (8 bits) -- MSDOS
                 tolerates only 1 here! */
     wansw[1] = htole16(32768);     /* CX: bytes per sector */
@@ -468,8 +464,8 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
     offset = le32toh(((uint32_t *)reqbuff)[0]);
     fileid = le16toh(wreqbuff[2]);
     len = le16toh(wreqbuff[3]);
-    DBG("Asking for %u bytes of the file #%u, starting offset %u\n", len,
-        fileid, offset);
+    DBG("Asking for %u bytes of the file #%u, starting offset %lu\n", len,
+        fileid, (unsigned long)offset);
     readlen = readfile(answ, fileid, offset, len);
     if (readlen < 0) {
       fprintf(stderr, "ERROR: invalid handle\n");
@@ -487,8 +483,8 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
       long writelen;
       offset = le32toh(((uint32_t *)reqbuff)[0]);
       fileid = le16toh(wreqbuff[2]);
-      DBG("Writing %u bytes into file #%u, starting offset %u\n",
-          reqbufflen - 6, fileid, offset);
+      DBG("Writing %u bytes into file #%u, starting offset %lu\n",
+          reqbufflen - 6, fileid, (unsigned long)offset);
       writelen = writefile(reqbuff + 6, fileid, offset, reqbufflen - 6);
       if (writelen < 0) {
         *ax = 5; /* "access denied" */
@@ -1017,7 +1013,7 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
     int32_t offs = le32toh(((uint32_t *)reqbuff)[0]);
     long fsize;
     unsigned short fss = le16toh(((unsigned short *)reqbuff)[2]);
-    DBG("SKFMEND on file #%u at offset %d\n", fss, offs);
+    DBG("SKFMEND on file #%u at offset %ld\n", fss, (long)offs);
     /* if arg is positive, zero it out */
     if (offs > 0)
       offs = 0;
@@ -1031,7 +1027,7 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
       offs += fsize;
       if (offs < 0)
         offs = 0;
-      DBG("new offset: %d\n", offs);
+      DBG("new offset: %ld\n", (long)offs);
       ((uint32_t *)answ)[0] = htole32(offs);
       reslen = 4;
     }
@@ -1088,7 +1084,7 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
      * name (a classic 39h pass-down would 8.3-mangle it). resp: AX only. */
     char dlfn[260], dirpart[512], leaf[260], resolved[512], full[1300];
     char leafd[768]; /* leaf wire(OEM)->disk(UTF-8) */
-    struct stat st;
+    int pis_dir;
     if (readonly_mode) {
       *ax = 5;
     } else if (lfnstr_get(reqbuff, reqbufflen, dlfn, sizeof(dlfn)) != 0) {
@@ -1098,18 +1094,19 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
       resolve_path(resolved, root, dirpart);
       cp_wire2disk(leaf, leafd, sizeof(leafd));
       DBG("LFN_MKDIR '%s' in '%s'\n", leaf, resolved);
-      if ((leaf[0] == 0) || (stat(resolved, &st) != 0) || (!S_ISDIR(st.st_mode))) {
+      if ((leaf[0] == 0) ||
+          (plat_stat(resolved, &pis_dir, NULL, NULL) != 0) || (!pis_dir)) {
         *ax = 3; /* parent path not found */
       } else {
         char exist[256];
         snprintf(full, sizeof(full), "%s/%s", resolved, leafd);
-        if ((stat(full, &st) == 0) ||
+        if ((plat_stat(full, NULL, NULL, NULL) == 0) ||
             (resolve_component(resolved, leaf, exist, NULL) == 0)) {
           /* exists -- incl. a case-insensitive match (Win95: creating "foo"
            * next to "Foo" fails with error 5; a POSIX fs would happily make a
            * case-duplicate DOS cannot address) */
           *ax = 5;
-        } else if (mkdir(full, 0777) != 0) {
+        } else if (plat_mkdir(full) != 0) {
           *ax = (errno == ENOENT) ? 3 : 5;
         }
       }
@@ -1121,7 +1118,6 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
     char oldw[260], neww[260], oldfull[512];
     char dirpart[512], leaf[260], resolved[512], newfull[1300];
     char leafd[768]; /* target leaf wire(OEM)->disk(UTF-8) */
-    struct stat st;
     unsigned short o1len;
     o1len = (unsigned short)(reqbuff[0] | (reqbuff[1] << 8));
     if (readonly_mode) {
@@ -1137,26 +1133,26 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
       resolve_path(resolved, root, dirpart);
       cp_wire2disk(leaf, leafd, sizeof(leafd));
       DBG("LFN_RENAME '%s' -> '%s'/'%s'\n", oldfull, resolved, leaf);
-      if ((stat(oldfull, &st) != 0) || (leaf[0] == 0)) {
+      if ((plat_stat(oldfull, NULL, NULL, NULL) != 0) || (leaf[0] == 0)) {
         *ax = 2; /* source not found */
       } else {
         char exist[256], existfull[1300];
-        struct stat sold, snew;
         snprintf(newfull, sizeof(newfull), "%s/%s", resolved, leafd);
-        if (stat(newfull, &st) == 0) {
+        if (plat_stat(newfull, NULL, NULL, NULL) == 0) {
           *ax = 5; /* target exists: DOS rename must fail, not overwrite */
         } else if ((resolve_component(resolved, leaf, exist, NULL) == 0) &&
                    (snprintf(existfull, sizeof(existfull), "%s/%s", resolved,
                              exist) > 0) &&
-                   (stat(existfull, &snew) == 0) &&
-                   ((stat(oldfull, &sold) != 0) ||
-                    (sold.st_ino != snew.st_ino) ||
-                    (sold.st_dev != snew.st_dev))) {
+                   (plat_stat(existfull, NULL, NULL, NULL) == 0) &&
+                   (strcmp(existfull, oldfull) != 0)) {
           /* a DIFFERENT file already exists under a case-insensitive match of
-           * the target (Win95 error 5); a pure case-rename of the same inode
-           * ("foo.txt" -> "FOO.txt") stays allowed */
+           * the target (Win95 error 5); a pure case-rename of the SAME file
+           * ("foo.txt" -> "FOO.txt", where the match resolves back to the
+           * source's real on-disk path) stays allowed. Keyed on the real
+           * on-disk path rather than st_ino/st_dev, which FAT has no stable
+           * equivalent for on any target platform. */
           *ax = 5;
-        } else if (rename(oldfull, newfull) != 0) {
+        } else if (plat_rename(oldfull, newfull) != 0) {
           *ax = (errno == ENOENT) ? 3 : ((errno == EXDEV) ? 0x11 : 5);
         }
       }
@@ -1315,112 +1311,6 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
   return (reslen + 60);
 }
 
-static pcap_t *raw_sock(const int protocol, const char *const interface,
-                        void *const hwaddr) {
-  pcap_t *handle;
-  char errbuf[PCAP_ERRBUF_SIZE];
-  struct bpf_program fp;
-  char filter_exp[32];
-  struct ifaddrs *ifap, *ifa;
-  int mac_found = 0;
-
-  if ((interface == NULL) || (*interface == 0)) {
-    errno = EINVAL;
-    return (NULL);
-  }
-
-  /* Extract MAC address cross-platform */
-  if (getifaddrs(&ifap) == 0) {
-    for (ifa = ifap; ifa != NULL; ifa = ifa->ifa_next) {
-      if (ifa->ifa_name && strcmp(ifa->ifa_name, interface) == 0) {
-#ifdef __linux__
-        /* Linux: usually requires ioctl for MAC if not using AF_PACKET
-         * sockaddr_ll directly */
-        struct ifreq ifr;
-        int sockfd;
-        sockfd = socket(AF_INET, SOCK_DGRAM, 0);
-        if (sockfd >= 0) {
-          strcpy(ifr.ifr_name, interface);
-          if (ioctl(sockfd, SIOCGIFHWADDR, &ifr) == 0) {
-            if (hwaddr != NULL)
-              memcpy(hwaddr, ifr.ifr_hwaddr.sa_data, ETH_ALEN);
-            mac_found = 1;
-          }
-          close(sockfd);
-        }
-        if (mac_found)
-          break;
-#else
-        /* BSD/macOS: sockaddr_dl */
-        if (ifa->ifa_addr && ifa->ifa_addr->sa_family == AF_LINK) {
-          struct sockaddr_dl *sdl = (struct sockaddr_dl *)ifa->ifa_addr;
-          if (sdl->sdl_type == IFT_ETHER) {
-            if (hwaddr != NULL)
-              memcpy(hwaddr, LLADDR(sdl), ETH_ALEN);
-            mac_found = 1;
-            break;
-          }
-        }
-#endif
-      }
-    }
-    freeifaddrs(ifap);
-  }
-
-  if (!mac_found) {
-    fprintf(stderr, "Error: Could not determine MAC address for interface %s\n",
-            interface);
-    return NULL;
-  }
-
-  /* Create pcap handle */
-  handle = pcap_create(interface, errbuf);
-  if (handle == NULL) {
-    fprintf(stderr, "pcap_create() failed: %s\n", errbuf);
-    return NULL;
-  }
-
-  /* Set promiscuous mode to capture raw ethernet frames targeting us and
-   * broadcast */
-  pcap_set_promisc(handle, 1);
-  /* Set a short timeout (e.g. 1ms) so pcap_next_ex can return relatively
-   * quickly if no packet */
-  pcap_set_timeout(handle, 1);
-  /* Disable immediate mode if available to potentially optimize, but for
-   * low-latency usually immediate=1 */
-  pcap_set_immediate_mode(handle, 1);
-
-  if (pcap_activate(handle) != 0) {
-    fprintf(stderr, "pcap_activate() failed: %s\n", pcap_geterr(handle));
-    pcap_close(handle);
-    return NULL;
-  }
-
-  /* Compile and apply BPF filter natively within libpcap to drop unwanted
-   * traffic */
-  sprintf(filter_exp, "ether proto 0x%04X", protocol);
-  if (pcap_compile(handle, &fp, filter_exp, 0, PCAP_NETMASK_UNKNOWN) == -1) {
-    fprintf(stderr, "pcap_compile() failed: %s\n", pcap_geterr(handle));
-    pcap_close(handle);
-    return NULL;
-  }
-  if (pcap_setfilter(handle, &fp) == -1) {
-    fprintf(stderr, "pcap_setfilter() failed: %s\n", pcap_geterr(handle));
-    pcap_freecode(&fp);
-    pcap_close(handle);
-    return NULL;
-  }
-  pcap_freecode(&fp);
-
-  /* Keep the pcap handle in BLOCKING mode so select() on its selectable fd
-   * waits correctly. Non-blocking mode makes select()/poll() on the pcap fd
-   * unreliable and contributed to the idle busy-spin. The pcap read timeout set
-   * above bounds pcap_next_ex() so it still returns promptly when idle. */
-
-  errno = 0;
-  return handle;
-}
-
 /* used for debug output of frames on screen */
 static void dumpframe(unsigned char *frame, int len) {
   int i, b;
@@ -1506,6 +1396,7 @@ static void help(void) {
       "  -h        Display this information\n");
 }
 
+#ifndef ETHERSRV_FOREGROUND_ONLY
 /* daemonize the process, return 0 on success, non-zero otherwise */
 static int daemonize(void) {
   pid_t mypid;
@@ -1524,6 +1415,7 @@ static int daemonize(void) {
   }
   return (0);
 }
+#endif
 
 /* generates a formatted MAC address printout and returns a static buffer */
 static char *printmac(unsigned char *b) {
@@ -1535,10 +1427,6 @@ static char *printmac(unsigned char *b) {
 
 int main(int argc, char **argv) {
   int len, i;
-  pcap_t *handle;
-  int pcap_fd;
-  const unsigned char *pcap_buff;
-  struct pcap_pkthdr *pcap_header;
   unsigned char buff[2048];
   unsigned char cksumflag;
   unsigned short edf5framelen;
@@ -1546,8 +1434,13 @@ int main(int argc, char **argv) {
   char *intname, *root[26];
   struct struct_answcache *cacheptr;
   int opt;
+#ifdef ETHERSRV_FOREGROUND_ONLY
+  int daemon = 0; /* Win9x/DOS: the server always runs in the foreground */
+#define lockfile "ethersrv.lck"
+#else
   int daemon = 1; /* daemonize self by default */
 #define lockfile "/var/run/ethersrv.lock"
+#endif
 
   while ((opt = getopt(argc, argv, "dflhm:rs:v:")) != -1) {
     switch (opt) {
@@ -1603,7 +1496,7 @@ int main(int argc, char **argv) {
     root[i] = NULL;
   for (i = 0; i < (argc - optind); i++) {
     char tmppath[PATH_MAX];
-    if (realpath(argv[i + optind], tmppath) == NULL) {
+    if (plat_fullpath(argv[i + optind], tmppath, sizeof(tmppath)) != 0) {
       fprintf(stderr, "ERROR: failed to resolve path '%s'\n", argv[i + optind]);
       return (1);
     }
@@ -1623,21 +1516,21 @@ int main(int argc, char **argv) {
    * default (CP437) matches an unconfigured US DOS box (increment 6) */
   cp_init(getenv("ETHERDFS_CODEPAGE"));
 
-  handle = raw_sock(0xEDF5, intname, mymac);
-  if (handle == NULL) {
+  if (net_open(0xEDF5, intname, mymac) != 0) {
     fprintf(stderr,
-            "Error: failed to open pcap handle (%s)\n"
+            "Error: failed to open the raw network interface '%s'.\n"
             "\n"
             "Usually ethersrv requires to be launched as root to\n"
             "be able to handle raw ethernet devices. Are you root?\n",
-            strerror(errno));
+            intname);
     return (1);
   }
-  pcap_fd = pcap_get_selectable_fd(handle);
 
   /* setup signals catcher */
   signal(SIGTERM, sigcatcher);
-  signal(SIGQUIT, sigcatcher);
+#ifndef ETHERSRV_FOREGROUND_ONLY
+  signal(SIGQUIT, sigcatcher); /* not defined on Windows */
+#endif
   signal(SIGINT, sigcatcher);
 
   /* acquire the lock file (fail if already exists - likely ethersrv runs
@@ -1662,6 +1555,7 @@ int main(int argc, char **argv) {
    * immediately */
   fflush(stdout);
 
+#ifndef ETHERSRV_FOREGROUND_ONLY
   if (daemon != 0) {
     if (daemonize() != 0) {
       fprintf(stderr, "Error: failed to daemonize!\n");
@@ -1673,39 +1567,20 @@ int main(int argc, char **argv) {
      files without the host system stripping away group/other write permissions
    */
   umask(0);
+#else
+  (void)daemon;
+#endif
 
   /* throughput timer */
   /* throughput timer using gettimeofday instead of whole seconds */
   struct timeval stat_tv;
   double last_stat_time;
-  int pcap_res;
 
   gettimeofday(&stat_tv, NULL);
   last_stat_time = stat_tv.tv_sec + (stat_tv.tv_usec / 1000000.0);
 
   /* main loop */
   while (terminationflag == 0) {
-    struct timeval stimeout = {
-        1, 0}; /* set timeout to 1s for accurate throughput timer */
-    /* prepare the set of descriptors to be monitored later through select() */
-    fd_set fdset;
-    FD_ZERO(&fdset);
-    if (pcap_fd >= 0) {
-      /* Wait until the capture fd is READABLE (a frame arrived) or the 1s
-       * timeout. Monitor read only: a packet-capture fd is effectively always
-       * "writable", so also passing it as the write/except set made select()
-       * return immediately on every iteration -> the loop busy-spun a CPU core
-       * at 100% even when the link was idle (0 pps). */
-      FD_SET(pcap_fd, &fdset);
-      select(pcap_fd + 1, &fdset, NULL, NULL, &stimeout);
-    } else {
-      /* Polling fallback if selectable FD is not supported on this platform */
-      struct timeval tv;
-      tv.tv_sec = 0;
-      tv.tv_usec = 1000;
-      select(0, NULL, NULL, NULL, &tv);
-    }
-
     /* Check throughput statistics */
     {
       struct timeval current_tv;
@@ -1718,8 +1593,11 @@ int main(int argc, char **argv) {
         /* Print only if > 10 KB/s combined throughput to accommodate slower
          * MS-DOS packet drivers */
         if (total_bytes > (10ULL * 1024ULL)) {
-          printf("[Throughput] Read: %llu KB/s | Write: %llu KB/s\n",
-                 stat_bytes_read / 1024ULL, stat_bytes_written / 1024ULL);
+          /* %lu (not %llu): msvcrt's printf on Win9x lacks C99 long-long; KB/s
+           * over a 1 s window fits an unsigned long on every realistic link. */
+          printf("[Throughput] Read: %lu KB/s | Write: %lu KB/s\n",
+                 (unsigned long)(stat_bytes_read / 1024ULL),
+                 (unsigned long)(stat_bytes_written / 1024ULL));
           fflush(stdout);
         }
         stat_bytes_read = 0;
@@ -1728,15 +1606,15 @@ int main(int argc, char **argv) {
       }
     }
 
-    /* fetch packet via libpcap */
-    pcap_res = pcap_next_ex(handle, &pcap_header, &pcap_buff);
-    if (pcap_res <= 0) {
-      continue; /* Timeout, EOF, or error - loop again */
+    /* Fetch the next frame. net_recv blocks up to 1s (so the throughput timer
+     * above stays accurate) and performs the platform-specific idle wait
+     * internally - on Linux that is the select() on the pcap selectable fd that
+     * used to live here, which is what keeps an idle link from busy-spinning a
+     * CPU core. */
+    len = net_recv(buff, sizeof(buff), 1000);
+    if (len <= 0) {
+      continue; /* timeout or error - loop again */
     }
-    len = pcap_header->caplen;
-    if ((long unsigned int)len > sizeof(buff))
-      len = sizeof(buff);
-    memcpy(buff, pcap_buff, len);
 
     /* If we received at least an Ethernet MAC header, track MACs for connection
      * logging */
@@ -1876,13 +1754,12 @@ int main(int argc, char **argv) {
         printf("--- RAW TX ---\n");
         dumpframe(cacheptr->frame, len);
       }
-      i = pcap_inject(handle, cacheptr->frame, len);
+      i = net_send(cacheptr->frame, len);
       if (i < 0) {
-        fprintf(stderr, "ERROR: pcap_inject() returned %s\n",
-                pcap_geterr(handle));
+        fprintf(stderr, "ERROR: net_send() failed\n");
       } else if (i != len) {
         fprintf(stderr,
-                "ERROR: pcap_inject() sent less than expected (%d != %d)\n", i,
+                "ERROR: net_send() sent less than expected (%d != %d)\n", i,
                 len);
       }
     } else {
@@ -1890,7 +1767,8 @@ int main(int argc, char **argv) {
     }
     DBG("---------------------------------\n");
   }
-  /* remove the lock file and quit */
+  /* close the interface, remove the lock file and quit */
+  net_close();
   unlockme(lockfile);
   return (0);
 }

@@ -1,0 +1,56 @@
+#
+# ethersrv makefile for Windows 9x - cross-built with the MinGW-w64 i686
+# toolchain on a Linux host. Produces ethersrv.exe.
+#
+# The binary targets Windows 95/98/ME: single-threaded (winpthreads never
+# linked), ANSI (*A) Win32 calls only (the wide *W functions are stubs on 9x),
+# and i586 code generation (mingw-w64's default P6 instructions fault on
+# pre-Pentium-Pro CPUs). At RUNTIME it needs WinPcap 3.1 installed - the last
+# WinPcap that supports 9x. The Npcap/WinPcap SDK is only needed at build time
+# (its pcap.h is API-compatible); unpack it under thirdparty/npcap-sdk.
+#
+#   make -f Makefile.win32 VERSION=v1.1.1
+#
+# ---------------------------------------------------------------------------
+# Win9x-boot notes:
+# Every Win32 call in ethersrv's own code is an ANSI *A entry point, all of
+# which exist on Win9x. Three wide-symbol traps in the stock mingw-w64 runtime
+# are neutralised so a plain Debian cross-build BOOTS on 9x - no special
+# gcc-for-Windows98 toolchain or Wine needed:
+#   1. printf -> GetModuleHandleW : killed by -D__USE_MINGW_ANSI_STDIO=0 (use
+#      msvcrt's own printf instead of the mingw wrapper that dlopen's msvcrt).
+#   2. snprintf -> GetModuleHandleW : killed by compat_stdio.h, which maps
+#      snprintf to a NUL-terminating _vsnprintf wrapper.
+#   3. getopt -> GetEnvironmentVariableW : killed by bundling compat_getopt.c,
+#      whose getopt overrides the libc one (which reads POSIXLY_CORRECT wide).
+# Verify zero wide KERNEL32 imports with:
+#   i686-w64-mingw32-objdump -p ethersrv.exe | grep -E '[A-Za-z0-9_]+W$'
+# GetDiskFreeSpaceExA needs Win95-OSR2+ and GetAdaptersInfo (iphlpapi) Win98+;
+# both are present on all Win98/ME.
+# ---------------------------------------------------------------------------
+#
+CC      = i686-w64-mingw32-gcc
+SDK     = thirdparty/npcap-sdk
+VERSION ?= unknown
+
+# __USE_MINGW_ANSI_STDIO=0 is what makes the binary bootable on Win9x: the
+# mingw ANSI-stdio wrapper (the i686 default) resolves msvcrt at runtime via
+# GetModuleHandleW(L"msvcrt.dll"), and GetModuleHandleW is a non-functional stub
+# on Win9x. Forcing msvcrt's own printf avoids that wide call entirely (the
+# server's two %llu logs were switched to %lu so plain msvcrt can format them).
+CFLAGS  = -O2 -std=gnu89 -Wall -Wno-long-long -march=i586 -mtune=i586 \
+          -D__USE_MINGW_ANSI_STDIO=0 \
+          -DWINVER=0x0400 -D_WIN32_WINDOWS=0x0410 -DPVER=\"$(VERSION)\" \
+          -I$(SDK)/Include
+LDFLAGS = -mconsole
+# wpcap.lib is a COFF import library from the SDK; ws2_32 provides the socket
+# types pcap.h needs, iphlpapi provides GetAdaptersInfo() for MAC discovery.
+LIBS    = $(SDK)/Lib/wpcap.lib -lws2_32 -liphlpapi
+
+SRC = ethersrv.c fs.c lock.c net_win.c fsplat_win.c compat_getopt.c
+
+ethersrv.exe: $(SRC) fs.h fsplat.h net.h endian_compat.h compat_stdio.h compat_getopt.h lock.h debug.h
+	$(CC) $(SRC) -o $@ $(CFLAGS) $(LDFLAGS) $(LIBS)
+
+clean:
+	rm -f ethersrv.exe
