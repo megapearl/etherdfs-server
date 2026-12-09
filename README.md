@@ -281,8 +281,9 @@ docker run --rm -v "$PWD/client":/client:ro -v "$PWD/bin":/out -v owcache:/opt/o
 
 ### Prebuilt binaries
 
-Prebuilt binaries for both halves are committed for convenience, built from the
-current release tag:
+Prebuilt binaries for both halves are committed for convenience. The Linux
+daemons are built from the current release tag; the DOS client is the last
+hardware-tested build (v1.1.9; the client has not changed since):
 
 * **DOS client:** [`bin/ETHERDFS.EXE`](bin/ETHERDFS.EXE)
 * **Linux `ethersrv` daemon** ([`bin/`](bin/)) - statically linked (musl, no

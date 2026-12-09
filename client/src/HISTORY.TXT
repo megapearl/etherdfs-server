@@ -2,6 +2,17 @@ EtherDFS changelog history
 
 --- Donald Flissinger fork ---
 
+v1.2.0 [2026-12-09] -- multi-platform server, sorted repository (server only):
+ - feat(server): the server also builds for Windows 9x (WinPcap 3.1) and
+   MS-DOS (DJGPP + packet driver) behind two shims, net.h and fsplat.h. Linux
+   stays the reference backend and its behaviour is unchanged. The Win9x and
+   DOS builds are not yet validated on real hardware.
+ - The container image is built in two stages and carries only libpcap and
+   the daemon (221 MB -> 9 MB). The entrypoint no longer uses eval.
+ - Repository layout: server/, client/, docker/, tests/, bin/.
+ - The client is unchanged: bin/ETHERDFS.EXE is still the hardware-tested
+   v1.1.9 build, and it interoperates with this server (PROTOVER stays 2).
+
 v1.1.9 [2026-09-25] -- keep file dates when Norton Commander copies to us:
  - fix(client): Norton Commander 5.5x does not preserve a copied file's date
    with INT 21h/5701h on its open handle. Once the file is closed it calls
