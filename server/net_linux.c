@@ -102,15 +102,16 @@ int net_open(unsigned short ethertype, const char *interface,
     return -1;
   }
 
-  /* Set promiscuous mode to capture raw ethernet frames targeting us and
-   * broadcast */
-  pcap_set_promisc(handle, 1);
-  /* Set a short timeout (e.g. 1ms) so pcap_next_ex can return relatively
-   * quickly if no packet */
-  pcap_set_timeout(handle, 1);
-  /* Disable immediate mode if available to potentially optimize, but for
-   * low-latency usually immediate=1 */
-  pcap_set_immediate_mode(handle, 1);
+  /* Promiscuous mode captures the raw ethernet frames targeting us and
+   * broadcast; the 1 ms read timeout bounds pcap_next_ex() when idle; immediate
+   * mode delivers each frame without kernel-side batching (low latency). */
+  if ((pcap_set_promisc(handle, 1) != 0) || (pcap_set_timeout(handle, 1) != 0) ||
+      (pcap_set_immediate_mode(handle, 1) != 0)) {
+    fprintf(stderr, "pcap setup failed: %s\n", pcap_geterr(handle));
+    pcap_close(handle);
+    handle = NULL;
+    return -1;
+  }
 
   if (pcap_activate(handle) != 0) {
     fprintf(stderr, "pcap_activate() failed: %s\n", pcap_geterr(handle));

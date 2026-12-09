@@ -44,9 +44,9 @@ DOS client TSR live in this repository.
 * **Adjustable output delay** (`ETHERDFS_DELAY`) - throttle transmission for
   vintage 8086/XT ISA NICs (NE2000/RTL8019) that overflow at Gigabit speeds.
 * **Dynamic volume labels** (`VOLUME_LABEL`).
-* **Standalone Docker support** - an `entrypoint.sh` that waits for the
+* **Standalone Docker support** - an entrypoint (`docker/entrypoint.sh`) that waits for the
   physical interface to appear, preventing container crash-loops.
-* **Multi-platform server** *(this fork, branch `server-multiplatform`)* - the
+* **Multi-platform server** *(this fork)* - the
   same wire protocol and LFN engine build for **Linux** (libpcap), **Windows
   9x** (WinPcap 3.1, native VFAT long names) and **MS-DOS** (DJGPP protected
   mode, Crynwr packet driver), behind two thin shims (`net.h` for packet I/O,
@@ -76,7 +76,7 @@ that ship together:
 
 | Half | Where | What it does |
 | :--- | :--- | :--- |
-| **Server** | `ethersrv.c` / `fs.c` | Answers additive LFN wire-opcodes `0x40`-`0x4E` (FindFirst/Next, Open, Create, Rename, Mkdir, TrueName, VolInfo), generates standard Win95 `~N` aliases (matching DOSLFN/Windows), and converts names between UTF-8 (disk) and the OEM codepage (wire). |
+| **Server** | `server/` (`ethersrv.c` / `fs.c`) | Answers additive LFN wire-opcodes `0x40`-`0x4E` (FindFirst/Next, Open, Create, Rename, Mkdir, TrueName, VolInfo), generates standard Win95 `~N` aliases (matching DOSLFN/Windows), and converts names between UTF-8 (disk) and the OEM codepage (wire). |
 | **Client** | `client/` (`ETHERDFS.EXE`) | A resident TSR that hooks `INT 21h` and serves the Win95 LFN API (`71xx`) for its own drives - `714E/714F` FindFirst/Next, `716C` open/create, `7160` truename, `7156/7141/7139/713A/713B/7143/7147` ren/del/md/rd/cd/attrib/getcwd - translating them to the server opcodes or passing them down as 8.3 aliases. |
 
 What works on the DOS side once both are loaded:
@@ -172,7 +172,7 @@ You need two things on the vintage PC:
 
 1. A **packet driver** for your NIC (`NE2000.COM`, `3C509.COM`, `E100BPKT.COM`, …).
 2. The **EtherDFS client** - a prebuilt `ETHERDFS.EXE` ships in
-   [`client/bin/`](client/bin/).
+   [`bin/`](bin/).
 
 ### AUTOEXEC.BAT example
 
@@ -194,6 +194,17 @@ the `INT 2Fh`/`INT 21h` chains - see *DOSLFN coexistence* above).
 
 ---
 
+## 🗂️ Repository layout
+
+| Path | Contents |
+| :--- | :--- |
+| `server/` | `ethersrv` sources: protocol + LFN engine (`ethersrv.c`, `fs.c`), the platform backends (`net_*.c`, `fsplat_*.c`) and one makefile per target (`Makefile`, `Makefile.win32`, `Makefile.dos`) |
+| `client/` | DOS client TSR sources (`src/`), its manual (`README.TXT`) and the containerized build script |
+| `docker/` | Container entrypoint and the DJGPP toolchain image for the DOS server build |
+| `tests/` | Regression suite (`make test`) |
+| `bin/` | Prebuilt binaries: `ETHERDFS.EXE` and the static Linux daemons |
+| `Dockerfile`, `docker-compose.yml` | The server container image |
+
 ## 🛠️ Building from source
 
 ### Server (Linux daemon)
@@ -201,8 +212,9 @@ the `INT 2Fh`/`INT 21h` chains - see *DOSLFN coexistence* above).
 Native build (needs `gcc`, `make`, `libpcap-dev`):
 
 ```bash
-make                    # produces ./ethersrv; version is derived from git
-sudo ./ethersrv -f -v RETRO eth0 /srv/dos
+make                    # produces server/ethersrv; version is derived from git
+make test               # regression suite
+sudo server/ethersrv -f -v RETRO eth0 /srv/dos
 ```
 
 The version string is **not hardcoded** - `make` derives it from the git tags
@@ -222,18 +234,18 @@ The same server cross-builds into a Win32 console `ethersrv.exe` that runs on
 Windows 95/98/ME with **WinPcap 3.1** (the last WinPcap supporting 9x)
 installed. Long file names come natively from VFAT. Build with the stock
 Debian mingw-w64 cross-compiler plus the Npcap SDK headers (build-time only;
-unpack under `thirdparty/npcap-sdk`):
+unpack under `thirdparty/npcap-sdk` in the repository root):
 
 ```bash
 apt-get install gcc-mingw-w64-i686
-make -f Makefile.win32 VERSION=$(git describe --tags)
+make -C server -f Makefile.win32 VERSION=$(git describe --tags)
 ```
 
 The binary is deliberately free of wide (`*W`) KERNEL32 imports - the three
 mingw runtime traps that would break it on 9x (printf/snprintf resolving
 msvcrt via `GetModuleHandleW`, getopt reading the wide environment) are
 neutralised via `-D__USE_MINGW_ANSI_STDIO=0`, `compat_stdio.h` and
-`compat_getopt.c`. See the notes in `Makefile.win32`. Run it as:
+`compat_getopt.c`. See the notes in `server/Makefile.win32`. Run it as:
 
 ```
 ethersrv.exe -f \Device\NPF_{adapter-GUID} C:\SHARE
@@ -250,20 +262,21 @@ without one the server serves 8.3 names only. Reproducible toolchain via
 docker:
 
 ```bash
-docker build -f Dockerfile.djgpp -t edfs-djgpp .
-docker run --rm -v "$PWD:/src" edfs-djgpp make -f Makefile.dos VERSION=$(git describe --tags)
+docker build -f docker/Dockerfile.djgpp -t edfs-djgpp docker
+docker run --rm -v "$PWD:/src" edfs-djgpp make -C server -f Makefile.dos VERSION=$(git describe --tags)
 ```
 
 ### Client (DOS TSR)
 
 The 16-bit client is built with the **OpenWatcom v2** cross-compiler. A helper
-script drives a containerized build (no host toolchain needed):
+script drives the build inside a throwaway container (no host toolchain
+needed) and writes `bin/ETHERDFS.EXE`:
 
 ```bash
-# runs OpenWatcom in a container and emits client/bin/ETHERDFS.EXE. The
-# optional version arg is stamped into the banner (pass a git tag); without
-# it the client reports "unknown".
-sh client/build-linux.sh "$(git describe --tags)"
+# The optional version arg is stamped into the banner (pass a git tag);
+# without it the client reports the default from client/src/VERSION.H.
+docker run --rm -v "$PWD/client":/client:ro -v "$PWD/bin":/out -v owcache:/opt/ow \
+    debian:stable-slim sh /client/build-linux.sh "$(git describe --tags)"
 ```
 
 ### Prebuilt binaries
@@ -271,7 +284,7 @@ sh client/build-linux.sh "$(git describe --tags)"
 Prebuilt binaries for both halves are committed for convenience, built from the
 current release tag:
 
-* **DOS client:** [`client/bin/ETHERDFS.EXE`](client/bin/ETHERDFS.EXE)
+* **DOS client:** [`bin/ETHERDFS.EXE`](bin/ETHERDFS.EXE)
 * **Linux `ethersrv` daemon** ([`bin/`](bin/)) - statically linked (musl, no
   runtime dependencies), one per architecture:
 

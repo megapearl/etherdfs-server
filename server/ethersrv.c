@@ -678,8 +678,9 @@ static int process(struct struct_answcache *answer, unsigned char *reqbuff,
       uint16_t fileid = le16toh(wreqbuff[2]);
       uint16_t sft_flags = le16toh(wreqbuff[3]);
       char *fname = sstoitem(fileid);
-      DBG("  fileid=%u dostime=0x%08X sft_flags=0x%04X path='%s'\n",
-          fileid, dostime, sft_flags, fname ? fname : "(unknown)");
+      DBG("  fileid=%u dostime=0x%08lX sft_flags=0x%04X path='%s'\n",
+          fileid, (unsigned long)dostime, sft_flags,
+          fname ? fname : "(unknown)");
       /* SFT_FDATE (0x4000): DOS only set sft_date/sft_time if something
        * actually wrote to the file (or a program called INT 21h/5701h
        * explicitly). Skip the utime() call otherwise, e.g. a file opened
@@ -1434,6 +1435,8 @@ int main(int argc, char **argv) {
   char *intname, *root[26];
   struct struct_answcache *cacheptr;
   int opt;
+  struct timeval stat_tv;
+  double last_stat_time;
 #ifdef ETHERSRV_FOREGROUND_ONLY
   int daemon = 0; /* Win9x/DOS: the server always runs in the foreground */
 #define lockfile "ethersrv.lck"
@@ -1571,11 +1574,7 @@ int main(int argc, char **argv) {
   (void)daemon;
 #endif
 
-  /* throughput timer */
   /* throughput timer using gettimeofday instead of whole seconds */
-  struct timeval stat_tv;
-  double last_stat_time;
-
   gettimeofday(&stat_tv, NULL);
   last_stat_time = stat_tv.tv_sec + (stat_tv.tv_usec / 1000000.0);
 

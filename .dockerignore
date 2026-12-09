@@ -1,14 +1,7 @@
-__pycache__/
-*.pyc
-*.pyo
-*.pyd
-*.log
-**/.env
-.git
-.vscode/
-*.db
-*.sqlite
-data/
-ethersrv-linux
-*.oclient/
-
+# The image is built from server/ and docker/entrypoint.sh only.
+*
+!server/
+!docker/entrypoint.sh
+server/ethersrv
+server/*.exe
+server/*.o

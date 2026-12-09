@@ -2,6 +2,8 @@
 
 INTERFACE=${INTERFACE:-vlan2}
 
+is_on() { [ "$1" = "1" ] || [ "$1" = "true" ]; }
+
 echo "=== EtherDFS Docker Entrypoint ==="
 
 # Prevent crash if directory is missing
@@ -31,45 +33,44 @@ fi
 
 echo "Starting ethersrv on interface $INTERFACE..."
 
-# Stale lock file van een vorige (niet-clean) shutdown verwijderen.
-# Zonder dit blijft ethersrv crashloopen na een power-outage.
+# Remove the stale lock file of a previous unclean shutdown. Without this
+# ethersrv crash-loops after a power outage.
 if [ -f /var/run/ethersrv.lock ]; then
     echo "Removing stale lock file /var/run/ethersrv.lock"
     rm -f /var/run/ethersrv.lock
 fi
 
-# Build up the arguments array dynamically
-ARGS="-f"
+# Build up the argument list
+set -- -f
 
 if [ -n "$VOLUME_LABEL" ]; then
     echo "Using custom volume label: $VOLUME_LABEL"
-    ARGS="$ARGS -v \"$VOLUME_LABEL\""
+    set -- "$@" -v "$VOLUME_LABEL"
 fi
 
 if [ -n "$ALLOWED_MAC" ]; then
     echo "Applying MAC ACL Whitelist (-m): $ALLOWED_MAC"
-    ARGS="$ARGS -m \"$ALLOWED_MAC\""
+    set -- "$@" -m "$ALLOWED_MAC"
 fi
 
-if [ "$ETHERDFS_LOWERCASE" = "1" ] || [ "$ETHERDFS_LOWERCASE" = "true" ]; then
+if is_on "$ETHERDFS_LOWERCASE"; then
     echo "Enabling Auto-Lowercasing (-l)"
-    ARGS="$ARGS -l"
+    set -- "$@" -l
 fi
 
-if [ "$ETHERDFS_DEBUG" = "1" ] || [ "$ETHERDFS_DEBUG" = "true" ]; then
+if is_on "$ETHERDFS_DEBUG"; then
     echo "Enabling runtime debug logging (-d)"
-    ARGS="$ARGS -d"
+    set -- "$@" -d
 fi
 
-if [ "$ETHERDFS_READONLY" = "1" ] || [ "$ETHERDFS_READONLY" = "true" ]; then
+if is_on "$ETHERDFS_READONLY"; then
     echo "Enabling Museum Mode: Read-Only (-r)"
-    ARGS="$ARGS -r"
+    set -- "$@" -r
 fi
 
 if [ -n "$ETHERDFS_DELAY" ] && [ "$ETHERDFS_DELAY" -gt 0 ] 2>/dev/null; then
     echo "Applying artificial network delay of ${ETHERDFS_DELAY}ms (-s)"
-    ARGS="$ARGS -s $ETHERDFS_DELAY"
+    set -- "$@" -s "$ETHERDFS_DELAY"
 fi
 
-# The eval is necessary because ARGS contains quotes around the volume label
-eval "exec ethersrv $ARGS \"$INTERFACE\" /data"
+exec ethersrv "$@" "$INTERFACE" /data

@@ -7,9 +7,10 @@
 # and i586 code generation (mingw-w64's default P6 instructions fault on
 # pre-Pentium-Pro CPUs). At RUNTIME it needs WinPcap 3.1 installed - the last
 # WinPcap that supports 9x. The Npcap/WinPcap SDK is only needed at build time
-# (its pcap.h is API-compatible); unpack it under thirdparty/npcap-sdk.
+# (its pcap.h is API-compatible); unpack it under thirdparty/npcap-sdk
+# in the repository root.
 #
-#   make -f Makefile.win32 VERSION=v1.1.1
+#   make -C server -f Makefile.win32 VERSION=v1.1.1
 #
 # ---------------------------------------------------------------------------
 # Win9x-boot notes:
@@ -30,7 +31,7 @@
 # ---------------------------------------------------------------------------
 #
 CC      = i686-w64-mingw32-gcc
-SDK     = thirdparty/npcap-sdk
+SDK     = ../thirdparty/npcap-sdk
 VERSION ?= unknown
 
 # __USE_MINGW_ANSI_STDIO=0 is what makes the binary bootable on Win9x: the

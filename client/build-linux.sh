@@ -6,14 +6,17 @@
 # container, downloading the Open Watcom v2 snapshot on first run (cached in a
 # named docker volume). It produces a valid DOS MZ executable (~8.6 KB UPX'd).
 #
-# Run it (from a host with docker; the OW volume must be exec-capable, i.e. NOT
-# a noexec /tmp bind-mount -- use a named volume):
+# Run it from the repository root (on a host with docker; the OW volume must
+# be exec-capable, i.e. NOT a noexec /tmp bind-mount -- use a named volume):
 #
 #   sudo docker run --rm \
-#     -v <repo>/client/src:/src:ro \
-#     -v <dir-with-this-script>:/host \
+#     -v "$PWD/client":/client:ro \
+#     -v "$PWD/bin":/out \
 #     -v owcache:/opt/ow \
-#     debian:stable-slim sh /host/build-linux.sh [VERSION]
+#     debian:stable-slim sh /client/build-linux.sh [VERSION]
+#
+# The sources are read from src/ next to this script. When /out is mounted the
+# result is written there as ETHERDFS.EXE (the committed prebuilt binary).
 #
 # Optional [VERSION] arg (e.g. v0.1.0-dev.<git-sha>) is written into PVER so the
 # client reports the same version as the server; omit it to use the default.
@@ -49,7 +52,8 @@ ls "$OW/binl64/wcl" "$OW/binl64/wcc" "$OW/binl64/wasm" "$OW/binl64/wlink" 2>&1
 ls "$OW/h/i86.h" >/dev/null 2>&1 && echo "i86.h present" || echo "WARN: i86.h missing"
 
 echo "### staging build copy + lowercasing DOS-uppercase filenames ###"
-rm -rf /build && cp -r /src /build && cd /build
+SRC="$(cd "$(dirname "$0")" && pwd)/src"
+rm -rf /build && cp -r "$SRC" /build && cd /build
 for f in *; do
   lc=$(echo "$f" | tr 'A-Z' 'a-z')
   [ "$f" != "$lc" ] && mv "$f" "$lc"
@@ -99,8 +103,14 @@ if [ -f etherdfs.exe ]; then
     echo "(upx not available; raw exe kept)"
   fi
   echo "final:"; ls -la etherdfs.exe etherdfs_raw.exe
-  echo "--- committed reference ETHERDFS.EXE ---"
-  ls -la /src/bin/ETHERDFS.EXE 2>/dev/null || echo "(ref bin not mounted)"
+  if [ -d /out ]; then
+    echo "--- previous /out/ETHERDFS.EXE ---"
+    ls -la /out/ETHERDFS.EXE 2>/dev/null || echo "(none)"
+    cp etherdfs.exe /out/ETHERDFS.EXE
+    echo "written: /out/ETHERDFS.EXE"
+  else
+    echo "(/out not mounted; result stays in the container at /build/etherdfs.exe)"
+  fi
 else
   echo "BUILD FAILED - no etherdfs.exe produced"
   exit 1

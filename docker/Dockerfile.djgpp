@@ -1,9 +1,9 @@
 # Reproducible DJGPP cross-toolchain for the DOS build of ethersrv.
 #
-#   docker build -f Dockerfile.djgpp -t edfs-djgpp .
-#   docker run --rm -v "$PWD:/src" edfs-djgpp make -f Makefile.dos VERSION=v1.1.1
+#   docker build -f docker/Dockerfile.djgpp -t edfs-djgpp docker
+#   docker run --rm -v "$PWD:/src" edfs-djgpp make -C server -f Makefile.dos VERSION=v1.1.1
 #
-# Produces ethersrv.exe (32-bit protected-mode coff-go32-exe). At RUNTIME a
+# Produces server/ethersrv.exe (32-bit protected-mode coff-go32-exe). At RUNTIME a
 # pure-DOS box also needs CWSDPMI.EXE (a DPMI host) alongside it - fetch from
 # https://www.delorie.com/pub/djgpp/current/v2misc/csdpmi7b.zip ; Win9x DOS
 # boxes and DOSBox already provide a DPMI host. A Crynwr/FTP packet driver for

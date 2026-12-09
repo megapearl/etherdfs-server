@@ -1,23 +1,22 @@
 #!/bin/sh
-# Phase-1 LFN regression tests for the EtherDFS server.
-# Runs in an ephemeral Alpine container (no host toolchain install needed):
-#   sudo docker run --rm -v "$(git rev-parse --show-toplevel)":/src -w /src/tests \
-#        alpine:latest sh tests/run.sh        # (from repo root, adjust -w as needed)
-# Or simply, from the repo root on a TrueNAS host:
-#   sudo docker run --rm -v "$PWD":/src -w /src alpine:latest sh tests/run.sh
+# Regression tests for the EtherDFS server (and the client's shared date/mask
+# logic). Needs gcc and libpcap-dev; from the repo root run `make test`, or in an
+# ephemeral Alpine container (no host toolchain install needed):
+#   sudo docker run --rm -v "$PWD":/src:ro -w /src alpine:latest sh tests/run.sh
+# All build output and fixtures go to /tmp.
 set -e
-cd "$(dirname "$0")/.."   # repo root (server sources live here)
+cd "$(dirname "$0")/.."   # repo root
 ROOT="$(pwd)"             # absolute repo root; the tests chdir into /tmp fixtures
 apk add --no-cache gcc musl-dev linux-headers libpcap-dev >/dev/null 2>&1 || true
 
 echo "=== compiling test_lfn (fs.c unit test) ==="
-gcc tests/test_lfn.c fs.c fsplat_posix.c -o /tmp/test_lfn -O2 -Wall -std=gnu89 -Wno-long-long -I.
+gcc tests/test_lfn.c server/fs.c server/fsplat_posix.c -o /tmp/test_lfn -O2 -Wall -std=gnu89 -Wno-long-long -Iserver
 
 echo "=== compiling test_proto (process() wire test; includes ethersrv.c) ==="
 # net_linux.c supplies net_open/recv/send/close: ethersrv.c's (renamed) main
 # references them, so they must be linked even though the wire test never calls
 # the network layer.
-gcc tests/test_proto.c fs.c lock.c net_linux.c fsplat_posix.c -o /tmp/test_proto -O2 -std=gnu89 -Wno-long-long -lpcap -I.
+gcc tests/test_proto.c server/fs.c server/lock.c server/net_linux.c server/fsplat_posix.c -o /tmp/test_proto -O2 -std=gnu89 -Wno-long-long -lpcap -Iserver
 
 # build a fixture directory with the regression name set
 FIX=/tmp/lfn_fixture
@@ -62,8 +61,8 @@ echo; echo "########## MASK-IDENTITY FUZZ (client lfn_leaf2fcb == server lfn_mas
 # extract the REAL implementations from both trees so drift fails the build
 awk '/^static unsigned char lfn_upc/,/^}/'   client/src/ETHERDFS.C  > /tmp/maskcmp_gen.c
 awk '/^static void lfn_leaf2fcb/,/^}/'       client/src/ETHERDFS.C >> /tmp/maskcmp_gen.c
-awk '/^void filename2fcb/,/^}/'              fs.c                   > /tmp/maskcmp_srv.c
-awk '/^static void lfn_mask2fcb/,/^}/'       ethersrv.c            >> /tmp/maskcmp_srv.c
+awk '/^void filename2fcb/,/^}/'              server/fs.c                   > /tmp/maskcmp_srv.c
+awk '/^static void lfn_mask2fcb/,/^}/'       server/ethersrv.c            >> /tmp/maskcmp_srv.c
 cp tests/test_maskcmp.c /tmp/
 gcc /tmp/test_maskcmp.c -o /tmp/test_maskcmp -O2 -I/tmp
 /tmp/test_maskcmp

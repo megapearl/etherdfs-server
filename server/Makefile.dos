@@ -11,7 +11,7 @@
 # active compat_stdio.h here; daemonize/umask/signals are compiled out by
 # ETHERSRV_FOREGROUND_ONLY (which __DJGPP__/MSDOS trigger).
 #
-#   make -f Makefile.dos VERSION=v1.1.1
+#   make -C server -f Makefile.dos VERSION=v1.1.1
 #
 # Requires the DJGPP toolchain on PATH (or set DJGPP_PREFIX). At runtime the
 # target DOS box needs CWSDPMI.EXE (from the DJGPP site: v2misc/csdpmi*b.zip)
