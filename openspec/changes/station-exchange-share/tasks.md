@@ -4,7 +4,9 @@ Moved on 2026-12-16 from shed-opencode's change `station-capabilities-next`, sec
 exchange share" (the owner's decision). The texts are as recorded at the move and the original ids are quoted. A
 path without a repository prefix (`deploy/`, `docs/`, `tests/`, `tools/`, `design.md`) is relative to
 `shed-opencode/`, `design.md` being that change's design; `knowledge/` and `shed-opencode-release-evidence/` are
-siblings of this repository in the workspace. This list authorizes nothing: every live step needs the owner's go.
+siblings of this repository in the workspace. Since 2026-12-17 the retro PC's dispatcher is in `retro-p3-multiboot`:
+read `retro/p3/`, `tests/retro-*-policy.py` (but `retro-identify` and `retro-integration`), `tools/retro/etherdfs_check.py`
+and `deploy/retro-*.block.sh` there. This list authorizes nothing: every live step needs the owner's go.
 
 ## 1. The exchange share (Track 1C)
 
