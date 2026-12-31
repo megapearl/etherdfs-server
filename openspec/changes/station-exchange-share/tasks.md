@@ -63,3 +63,5 @@ and `deploy/retro-*.block.sh` there. This list authorizes nothing: every live st
 
 - [ ] 2.1 A-1-ETHERDFS once more after the station bind (the existing EtherDFS workflow end to end); record the result in
       `shed-opencode/deploy/station-capabilities-next.json`, then archive this change
+      Status 2026-12-31: the workflow passed again after dispatcher-v5 and broker m6 (all checks PASS). What is left waits
+      for the end of Development Mode: the narrow bind (1.2), its rollback (1.3) and one more run after it.
